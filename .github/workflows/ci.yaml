@@ -1,0 +1,51 @@
+name: Spring boot CI
+
+on:
+  pull_request:
+    branches:
+      - master
+      - main
+
+jobs:
+  check-tasks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Run Spring app tests
+        run: sh ./mvnw -B -ntp clean test
+
+      - name: Start Compose stack
+        run: |
+          {
+            printf 'POSTGRES_DB=delivery\nPOSTGRES_USER=delivery\nPOSTGRES_PORT=55432\n'
+            printf 'APP_PORT=8080\nPGADMIN_PORT=5050\nPGADMIN_DEFAULT_EMAIL=ci@example.com\n'
+            printf 'REDIS_HOST=redis\nREDIS_PORT=6379\n'
+            printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+            printf 'PGADMIN_DEFAULT_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+            printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
+          } > "$RUNNER_TEMP/compose.env"
+          docker compose --env-file "$RUNNER_TEMP/compose.env" up --build -d
+
+      - name: Check API and Swagger
+        run: |
+          curl --fail --silent --show-error --retry 20 --retry-delay 3 --retry-all-errors --max-time 5 http://localhost:8080/api/v1/restaurants
+          docker compose --env-file "$RUNNER_TEMP/compose.env" exec -T redis redis-cli EXISTS 'restaurants::SimpleKey []' | grep -qx 1
+          curl --fail --silent --show-error http://localhost:8080/v3/api-docs | jq -e '.paths["/auth/register"]'
+          curl --fail --silent --show-error --location http://localhost:8080/swagger-ui.html --output /dev/null
+          curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors --max-time 5 http://localhost:5050/misc/ping
+
+      - name: Stop Compose stack
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/compose.env" ]; then
+            docker compose --env-file "$RUNNER_TEMP/compose.env" down
+          fi

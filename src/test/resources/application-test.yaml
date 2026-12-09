@@ -1,0 +1,12 @@
+spring:
+  cache:
+    type: none
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+logging:
+  level:
+    root: WARN
